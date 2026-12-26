@@ -73,7 +73,7 @@ def stop_companion(system, i):
     return wait(system, 5, lambda: not any(system.alive(x) for x in pids))
 
 
-def prepare(system, store, session, targets, timeout, say, progress=lambda names: None):
+def prepare(system, store, session, targets, timeout, say, progress=lambda *a: None):
     session["phase"] = "preparing"
     # Items re-stopped in a running session must never look untouched on disk, so
     # merging and marking happen in memory and reach the disk in one write.
@@ -100,7 +100,7 @@ def prepare(system, store, session, targets, timeout, say, progress=lambda names
                     waiting.remove(i)
                     finish(i, "stopped")
             if waiting:
-                progress([i["name"] for i in waiting])
+                progress([i["name"] for i in waiting], "it may be asking you to save")
             return not waiting
         wait(system, timeout, poll)
         for i in waiting:
@@ -127,7 +127,7 @@ def prepare(system, store, session, targets, timeout, say, progress=lambda names
     store.save(session)
 
 
-def restore(system, store, session, items, say):
+def restore(system, store, session, items, say, progress=lambda *a: None):
     """Bring items back. Returns True when nothing is left to restore."""
     session["phase"] = "restoring"
     for i in items:
@@ -159,6 +159,7 @@ def restore(system, store, session, items, say):
             for c in kind("companion"):
                 if c["owner"] == i["name"]:
                     stop_companion(system, c)
+            progress([i["name"]])
             error = system.bootstrap(i["label"], i["plist"])
             if not error and not wait(system, START_TIMEOUT,
                                       lambda: system.service_state(i["label"])[1]):
@@ -170,6 +171,7 @@ def restore(system, store, session, items, say):
         def back():
             live = {p.args for p in system.procs().values()}
             return all(i["args"] in live for i in companions)
+        progress(sorted({i["owner"] for i in companions}), "starting its helpers")
         wait(system, 10, back)
         live = {p.args for p in system.procs().values()}
         for i in companions:
@@ -197,6 +199,8 @@ def restore(system, store, session, items, say):
                 if i["path"] in paths or i["bundle"] in bundles:
                     waiting.remove(i)
                     finish(i)
+            if waiting:
+                progress([i["name"] for i in waiting])
             return not waiting
         if waiting:
             wait(system, START_TIMEOUT, started)

@@ -50,6 +50,6 @@ sessions move to `history/`.
 ## Code
 
 `oa/system.py` talks to macOS, `oa/policy.py` decides, `oa/actions.py` executes and
-undoes, `oa/state.py` persists, `oa/cli.py` prints.
+undoes, `oa/state.py` persists, `oa/cli.py` holds the commands, `oa/ui.py` the shared look.
 
     /usr/bin/python3 -B -m unittest tests.test_oa

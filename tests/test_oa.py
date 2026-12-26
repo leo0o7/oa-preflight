@@ -238,7 +238,7 @@ class Policy(Base):
         self.oa("prepare", "--dry-run")
         out = self.out.getvalue()
         self.assertEqual(out.count("Maccy"), 1)
-        self.assertIn("Will close 3 items", out)
+        self.assertIn("3 to close", out)
         self.assertNotIn("launchctl", out)
         self.oa("prepare", "--dry-run", "--details")
         self.assertIn("launchctl bootstrap gui/501 /plists/com.new.yabai.plist",
@@ -257,8 +257,8 @@ class Policy(Base):
         self.s.refuse.add("/Applications/Notesy.app")
         self.oa("prepare", "--yes")
         out = self.out.getvalue()
-        self.assertIn("Closed 2 of 3.", out)
-        self.assertEqual(out.split("Left for you")[1].count("Notesy"), 1)
+        self.assertIn("CLOSED 2 OF 3", out)
+        self.assertEqual(out.split("LEFT FOR YOU")[1].count("Notesy"), 1)
 
     def test_editors_are_grouped(self):
         for pid, tty in ((70, "ttys001"), (71, "??")):
@@ -266,9 +266,32 @@ class Policy(Base):
         self.s.panes = {"ttys001": "notes:1.1"}
         self.s.unsaved = {70: 1}
         self.oa("verify")
-        self.assertIn("nvim x2", self.out.getvalue())
+        out = " ".join(self.out.getvalue().split())
+        self.assertIn("nvim x2", out)
         self.assertIn("tmux notes:1.1; 1 detached from any terminal; 1 unsaved buffer, "
-                      "1 can't be checked", self.out.getvalue())
+                      "1 can't be checked", out)
+
+    def test_narrow_windows_wrap_without_losing_text(self):
+        self.s.app("Hammerspoon", "org.hammerspoon.Hammerspoon")
+        self.s.app("Homerow", "com.superultra.Homerow")
+        with mock.patch.dict(os.environ, {"COLUMNS": "50"}):
+            self.oa()
+        out = self.out.getvalue()
+        self.assertIn("controls the screen from the keyboard", " ".join(
+            out.replace(" oa", "").split()))
+        self.assertLessEqual(max(len(x) for x in out.splitlines() if x.startswith("    ")), 50)
+
+    def test_help_and_every_status_phase_print(self):
+        self.assertEqual(self.oa("--help"), 0)
+        self.assertIn("oa restore", self.out.getvalue())
+        self.oa("prepare", "--yes")
+        session = self.state()
+        for phase in ("preparing", "prepared", "restoring"):
+            session["phase"] = phase
+            for state in ("stopping", "stopped", "refused", "restoring", "failed"):
+                session["items"][0]["state"] = state
+                Store(self.root).save(session)
+                self.assertEqual(self.oa("status"), 0)
 
     def test_overview_when_clean(self):
         self.s.applist, self.s.loaded = [], {}
