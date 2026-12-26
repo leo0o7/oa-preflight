@@ -221,6 +221,24 @@ class Policy(Base):
         self.assertIn("2 unsaved buffer(s)", self.out.getvalue())
         self.assertEqual(self.groups()["manual"], ["nvim"])
 
+    def test_overview_ranks_and_folds_helpers(self):
+        self.s.proc(50, 9, "codex")
+        self.s.app("ChatGPT", "com.openai.chat", 0)
+        self.assertEqual(self.oa(), 0)  # audit is the default command
+        out = self.out.getvalue()
+        serious, rest = out.split("SHOULD BE CLOSED")
+        for name in ("codex", "ChatGPT"):
+            self.assertIn(name, serious)
+        self.assertIn("window manager (+1 helper)", rest)
+        self.assertNotIn("window borders", out)
+        self.assertNotIn("\033", out)
+        self.assertEqual(self.s.log, [])
+
+    def test_overview_when_clean(self):
+        self.s.applist, self.s.loaded = [], {}
+        self.oa("audit")
+        self.assertIn("nothing found", self.out.getvalue())
+
     def test_interpreted_agents(self):
         p = self.s.proc(80, 8, "node", "node /opt/lib/gemini.js")
         self.assertEqual(policy.program(self.s.table[p]), "gemini")

@@ -28,6 +28,19 @@ AI = {"claude", "codex", "opencode", "gemini", "aider", "goose", "amp", "crush",
 EDITORS = {"nvim", "vim", "vi", "emacs", "hx", "helix", "nano", "micro", "kak"}
 REMOTE = {"parsecd", "sunshine", "remoting_me2me_host", "teamviewerd", "teamviewer_service",
           "anydesk", "rustdesk", "ngrok", "cloudflared", "screensharingd", "tmate"}
+# Why a known app matters during an assessment; others get a generic reason.
+RISKS = {
+    "org.p0deje.Maccy": "keeps clipboard history",
+    "com.wiheads.paste": "keeps clipboard history",
+    "com.ameba.TRex": "copies text from the screen (OCR)",
+    "org.hammerspoon.Hammerspoon": "automates the desktop",
+    "com.superultra.Homerow": "controls the screen from the keyboard",
+    "pro.betterdisplay.BetterDisplay": "can create virtual displays",
+    "com.lujjjh.LinearMouse": "modifies mouse input",
+}
+AI_APPS = ["com.openai.*", "com.anthropic.*", "com.electron.ollama", "ai.perplexity.*"]
+REMOTE_APPS = ["tv.parsec.*", "com.teamviewer.*", "com.philandro.anydesk", "com.carriez.rustdesk",
+               "us.zoom.xos", "com.hnc.Discord", "com.moonlight-stream.*"]
 INTERPRETERS = {"node", "bun", "deno", "python", "python3", "npm", "npx", "ruby"}
 
 BROWSERS = {"com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox",
@@ -44,10 +57,13 @@ PROTECTED = ["org.pqrs.*", "at.obdev.*", "com.objective-see.*", "com.malwarebyte
 
 
 class Finding:
-    """group: stop | manual | exception | browser | note"""
+    """group: stop | manual | exception | browser | note
+    level: serious | close | check | fine, how much it matters for an assessment"""
 
-    def __init__(self, group, name, why, **item):
+    def __init__(self, group, name, why, level=None, brief=None, **item):
         self.group, self.name, self.why = group, name, why
+        self.level = level or {"stop": "close", "note": "fine"}.get(group, "check")
+        self.brief = brief or why
         self.item = dict(item, name=name) if group == "stop" else None
 
 
@@ -123,10 +139,12 @@ def analyse(system, snap, config):
         if bundle in TERMINALS:
             if a["pid"] in hosts:
                 found.append(Finding("exception", name, "terminal hosting this command; "
-                                     "quit it yourself last"))
+                                     "quit it yourself last",
+                                     brief="this terminal; quit it last"))
             else:
                 found.append(Finding("manual", name, "terminal; may hold running work, "
-                                     "check and quit it yourself"))
+                                     "check and quit it yourself",
+                                     brief="another terminal; may hold running work"))
             continue
         if matches(keep, name, bundle):
             found.append(Finding("note", name, "kept by your configuration"))
@@ -136,7 +154,8 @@ def analyse(system, snap, config):
             chosen = config["browser"]
             if not chosen or matches([chosen], name, bundle):
                 found.append(Finding("browser", name, "assessment browser" if chosen
-                                     else "left open; choose one with --browser"))
+                                     else "left open; choose one with --browser",
+                                     brief="close unrelated tabs, turn off AI extensions"))
                 continue
             why = "browser not used for the assessment"
         wanted = matches(extra, name, bundle)
@@ -147,7 +166,10 @@ def analyse(system, snap, config):
                                      % os.path.basename(outer)))
             continue
         app_pids.add(a["pid"])
-        found.append(Finding("stop", name, why, key="app:" + path, kind="app", path=path,
+        serious = ("AI app" if matches(AI_APPS, bundle) else
+                   "remote access or screen sharing" if matches(REMOTE_APPS, bundle) else "")
+        found.append(Finding("stop", name, why, level="serious" if serious else "close",
+                             brief=serious or RISKS.get(bundle, why), key="app:" + path, kind="app", path=path,
                              bundle=bundle, pid=a["pid"]))
 
     # ---- launchd services
@@ -214,13 +236,17 @@ def analyse(system, snap, config):
                 found.append(Finding("note", name, "kept by your configuration"))
             elif kind == "ai" and pid in mine:
                 found.append(Finding("exception", name, "AI agent running this command "
-                                     "(pid %d%s); exit it before the assessment" % (pid, where(p))))
+                                     "(pid %d%s); exit it before the assessment" % (pid, where(p)),
+                                     level="serious", brief="AI agent running this check%s"
+                                     % where(p)))
             elif kind == "ai":
                 found.append(Finding("manual", name, "AI tool (pid %d%s); exit it yourself, its "
-                                     "session cannot be restored" % (pid, where(p))))
+                                     "session cannot be restored" % (pid, where(p)),
+                                     level="serious", brief="AI tool%s" % where(p)))
             elif kind == "remote":
                 found.append(Finding("manual", name, "remote access / tunnel (pid %d); stop it "
-                                     "from its own app or settings" % pid))
+                                     "from its own app or settings" % pid,
+                                     level="serious", brief="remote access or tunnel"))
             else:
                 editors.append((p, tree(pid)))
     unsaved = system.nvim_unsaved({x for _, t in editors for x in t}) if editors else {}
@@ -230,7 +256,8 @@ def analyse(system, snap, config):
                  "%d unsaved buffer(s)" % sum(counts) if sum(counts) else "nothing unsaved")
         place = where(p) or (" detached from any terminal" if p.tty == "??" else "")
         found.append(Finding("manual", program(p), "editor (pid %d%s), %s; save and close it "
-                             "yourself" % (p.pid, place, state)))
+                             "yourself" % (p.pid, place, state),
+                             brief="editor%s, %s" % (place, state)))
     if sessions:
         found.append(Finding("note", "tmux", "%d session(s), never touched; they survive "
                              "closing the terminal" % sessions))

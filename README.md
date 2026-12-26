@@ -4,7 +4,8 @@ Prepares this Mac for an online assessment and restores it afterwards. It closes
 unrelated apps and desktop automation so that assessment rules are easier to follow.
 It does not interact with proctoring software in any way.
 
-    oa audit                      inspect only (well under a second)
+    oa                            what's running that could matter, ranked (same as oa audit)
+    oa audit --all                also what is left alone, and hardware details
     oa prepare --dry-run          show exactly what would be stopped, and how it comes back
     oa prepare --browser Zen      show the plan, ask, record state, stop things, then verify
     oa verify                     what still needs attention (exit code 1 if anything does)

@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -18,7 +19,8 @@ CHECKLIST = [
 
 
 def color(code, text):
-    return "\033[%sm%s\033[0m" % (code, text) if sys.stdout.isatty() else text
+    plain = os.environ.get("NO_COLOR") or not sys.stdout.isatty()
+    return text if plain else "\033[%sm%s\033[0m" % (code, text)
 
 
 def config_path():
@@ -90,22 +92,84 @@ def cmd_audit(system, store, args):
     t = time.time()
     findings, env = scan(system, load_config(args))
     if args.json:
-        print(json.dumps({"findings": [dict(group=f.group, name=f.name, why=f.why)
+        print(json.dumps({"findings": [dict(group=f.group, level=f.level, name=f.name,
+                                            why=f.why)
                                        for f in findings],
                           "environment": env,
                           "warnings": policy.environment_warnings(env)}, indent=2))
         return 0
-    section("Would be stopped by 'oa prepare' (and brought back by 'oa restore')",
-            group(findings, "stop"), "1")
-    section("Needs you", group(findings, "manual"), "33;1")
-    section("Kept running until you close it", group(findings, "exception"), "33;1")
-    section("Browsers", group(findings, "browser"), "1")
-    section("Left alone", group(findings, "note"), "2")
-    print_environment(env)
-    for w in policy.environment_warnings(env):
-        print("  " + color("33", "warning: " + w))
-    print("\nNothing was changed. Audit took %.1fs." % (time.time() - t))
+    print_overview(findings, env)
+    if args.all:
+        section("Left alone", group(findings, "note"), "2")
+        print_environment(env)
+    print(color("2", "\nRead-only: nothing was changed. %.1fs" % (time.time() - t)))
     return 0
+
+
+LEVELS = [
+    ("serious", "\u2716", "31;1", "SERIOUS", "could look like outside help"),
+    ("close", "\u25b2", "33;1", "SHOULD BE CLOSED", "unrelated to the assessment"),
+    ("check", "\u25cf", "36;1", "CHECK YOURSELF", "fine or not depending on the rules"),
+]
+
+
+def overview_rows(findings, env):
+    """{level: [(name, reason, who closes it)]}; helpers are folded into their owner."""
+    helpers = {}
+    for f in findings:
+        if f.item and f.item.get("owner"):
+            helpers[f.item["owner"]] = helpers.get(f.item["owner"], 0) + 1
+    rows = {level[0]: [] for level in LEVELS}
+    for f in findings:
+        if f.level not in rows or (f.item and f.item.get("owner")):
+            continue
+        n = helpers.get(f.name, 0) if f.item and f.item["kind"] == "service" else 0
+        extra = " (+%d helper%s)" % (n, "s" if n > 1 else "") if n else ""
+        rows[f.level].append((f.name, f.brief + extra, "oa" if f.group == "stop" else "you"))
+    rows["check"] += [("setup", w, "you") for w in policy.environment_warnings(env)]
+    return rows
+
+
+def clip(text, width):
+    return text if len(text) <= width else text[:max(0, width - 1)] + "\u2026"
+
+
+def print_overview(findings, env):
+    rows = overview_rows(findings, env)
+    everything = [r for level in rows.values() for r in level]
+    total = max(50, min(100, shutil.get_terminal_size((100, 24)).columns))
+    names = min(24, max([len(r[0]) for r in everything] or [0]))
+    reasons = min(total - names - 12, max([len(r[1]) for r in everything] or [0]))
+    counts = [color(code, "%s %d %s" % (mark, len(rows[level]), title.lower()))
+              for level, mark, code, title, _ in LEVELS if rows[level]]
+    print("\n" + color("1", "What's running that could matter for an assessment"))
+    print("   ".join(counts) if counts else color("32;1", "\u2714 nothing found"))
+    for level, mark, code, title, meaning in LEVELS:
+        if not rows[level]:
+            continue
+        print("\n%s  %s" % (color(code, "%s %s" % (mark, title)), color("2", meaning)))
+        for name, reason, who in rows[level]:
+            print("    %s  %s  %s" % (color("1", clip(name, names).ljust(names)),
+                                      clip(reason, reasons).ljust(reasons),
+                                      color("32" if who == "oa" else "33", who)))
+    ok = []
+    if len(env["displays"]) == 1:
+        ok.append("one display")
+    if len(env["audio"]) == 2 and all(d["transport"] != "virtual" for d in env["audio"].values()):
+        ok.append("no virtual audio in use")
+    if env["interfaces"]:
+        ok.append("network up")
+    if not env["vpn"] and not env["route"].startswith(("utun", "ipsec", "ppp")):
+        ok.append("no VPN")
+    if not env["proxies"]:
+        ok.append("no proxy")
+    if ok:
+        print("\n%s  %s" % (color("32;1", "\u2714 LOOKS FINE"), ", ".join(ok)))
+    print()
+    if any(r[2] == "oa" for r in everything):
+        print("%s  closed by 'oa prepare', reopened by 'oa restore'" % color("32", "oa "))
+    if any(r[2] == "you" for r in everything):
+        print("%s  needs you" % color("33", "you"))
 
 
 def report_step(item, state, detail):
@@ -248,8 +312,11 @@ def build_parser():
         s.set_defaults(func=func)
         return s
 
-    audit = add("audit", cmd_audit, "inspect only; change nothing")
+    audit = add("audit", cmd_audit, "show what is running that could matter; change nothing "
+                "(default command)")
     audit.add_argument("--json", action="store_true", help="machine-readable output")
+    audit.add_argument("--all", action="store_true",
+                       help="also list what is left alone and hardware details")
     prep = add("prepare", cmd_prepare, "show a plan, ask, record state, then stop things")
     prep.add_argument("--dry-run", action="store_true", help="show the plan and exit")
     prep.add_argument("--yes", action="store_true", help="do not ask for confirmation")
@@ -268,7 +335,8 @@ def build_parser():
 
 
 def main(argv=None, system=None, store=None):
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    args = build_parser().parse_args(argv or ["audit"])
     store = store or Store()
     try:
         return args.func(system or System(), store, args)
