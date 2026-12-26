@@ -73,7 +73,7 @@ def stop_companion(system, i):
     return wait(system, 5, lambda: not any(system.alive(x) for x in pids))
 
 
-def prepare(system, store, session, targets, timeout, say):
+def prepare(system, store, session, targets, timeout, say, progress=lambda names: None):
     session["phase"] = "preparing"
     # Items re-stopped in a running session must never look untouched on disk, so
     # merging and marking happen in memory and reach the disk in one write.
@@ -99,6 +99,8 @@ def prepare(system, store, session, targets, timeout, say):
                 if not system.alive(i["pid"]):
                     waiting.remove(i)
                     finish(i, "stopped")
+            if waiting:
+                progress([i["name"] for i in waiting])
             return not waiting
         wait(system, timeout, poll)
         for i in waiting:
@@ -106,6 +108,7 @@ def prepare(system, store, session, targets, timeout, say):
                    if sent.get(i["pid"]) else "did not accept the quit request")
 
     for i in [x for x in batch if x["kind"] == "service"]:
+        progress([i["name"]])
         error = system.bootout(i["label"])
         gone = not error and wait(system, SERVICE_TIMEOUT, lambda: (
             not system.service_state(i["label"])[0] and not system.alive(i["pid"])))

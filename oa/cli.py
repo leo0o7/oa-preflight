@@ -11,13 +11,6 @@ from .system import OAError, System
 
 DEFAULTS = {"browser": "", "keep": [], "quit": [], "stop_services": [], "quit_timeout": 20}
 
-CHECKLIST = [
-    "Read the invitation's rules; they override anything reported here.",
-    "In the assessment browser: close unrelated tabs and turn off AI/assistant extensions.",
-    "Turn on a Focus mode (Control Centre) to silence notifications.",
-]
-
-
 def color(code, text):
     plain = os.environ.get("NO_COLOR") or not sys.stdout.isatty()
     return text if plain else "\033[%sm%s\033[0m" % (code, text)
@@ -121,13 +114,39 @@ def overview_rows(findings, env):
             helpers[f.item["owner"]] = helpers.get(f.item["owner"], 0) + 1
     rows = {level[0]: [] for level in LEVELS}
     for f in findings:
-        if f.level not in rows or (f.item and f.item.get("owner")):
+        if (f.level not in rows or (f.item and f.item.get("owner"))
+                or f.info.get("kind") == "editor"):
             continue
         n = helpers.get(f.name, 0) if f.item and f.item["kind"] == "service" else 0
         extra = " (+%d helper%s)" % (n, "s" if n > 1 else "") if n else ""
         rows[f.level].append((f.name, f.brief + extra, "oa" if f.group == "stop" else "you"))
+    rows["check"] += [(name, "editor, " + state, "you")
+                      for name, _, state in editor_groups(findings)]
     rows["check"] += [("setup", w, "you") for w in policy.environment_warnings(env)]
     return rows
+
+
+def editor_groups(findings):
+    """One (name, places, state) per editor program, however many are open."""
+    groups = {}
+    for f in findings:
+        if f.info.get("kind") == "editor":
+            groups.setdefault(f.name, []).append(f.info)
+    out = []
+    for name, infos in groups.items():
+        places = [i["place"].replace(" in tmux ", "") for i in infos if " in tmux " in i["place"]]
+        text = "tmux " + ", ".join(places) if places else ""
+        detached = sum("detached" in i["place"] for i in infos)
+        if detached:
+            text += "%s%d detached from any terminal" % ("; " if text else "", detached)
+        unsaved = sum(i["unsaved"] or 0 for i in infos)
+        unknown = sum(i["unsaved"] is None for i in infos)
+        state = [s for s in (
+            "%d unsaved buffer%s" % (unsaved, "" if unsaved == 1 else "s") if unsaved else "",
+            "%d can't be checked for unsaved work" % unknown if unknown else "") if s]
+        out.append((name + (" x%d" % len(infos) if len(infos) > 1 else ""), text,
+                    ", ".join(state) or "nothing unsaved"))
+    return out
 
 
 def clip(text, width):
@@ -172,10 +191,102 @@ def print_overview(findings, env):
         print("%s  needs you" % color("33", "you"))
 
 
-def report_step(item, state, detail):
-    code = {"stopped": "32", "restored": "32"}.get(state, "31")
-    print("  %s %s%s" % (color(code, "%-9s" % state), item["name"],
-                         " - " + detail if detail else ""), flush=True)
+class Progress:
+    """One line per finished item, plus a transient 'waiting' line on a terminal."""
+
+    def __init__(self, done):
+        self.done, self.count, self.live = done, 0, sys.stdout.isatty()
+
+    def clear(self):
+        if self.live:
+            sys.stdout.write("\r\033[K")
+
+    def waiting(self, names):
+        if self.live:
+            width = (shutil.get_terminal_size((80, 24)).columns or 80) - 1
+            self.clear()
+            sys.stdout.write(clip("  \u2026 waiting for %s (it may be asking you to save)"
+                                  % ", ".join(names), width))
+            sys.stdout.flush()
+
+    def step(self, item, state, detail):
+        self.clear()
+        ok = state == self.done
+        if ok and item["kind"] == "companion":
+            return  # helpers were announced with their owner; only failures matter
+        self.count += ok
+        print("  %s %s%s" % (color("32", "\u2714") if ok else color("31;1", "\u2716"),
+                             item["name"], color("2" if ok else "31", "  " + detail)
+                             if detail else ""), flush=True)
+
+
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def print_plan(targets):
+    main = [f for f in targets if not f.item.get("owner")]
+    width = max(len(f.name) for f in main)
+    print("\n%s  %s" % (color("1", "Will close %s" % plural(len(main), "item")),
+                        color("2", "'oa restore' brings them all back")))
+    for f in main:
+        n = sum(t.item.get("owner") == f.name for t in targets)
+        print("    %s  %s%s" % (color("1", f.name.ljust(width)), f.brief,
+                                " (+%s)" % plural(n, "helper") if n else ""))
+    return len(main)
+
+
+def print_details(targets, domain):
+    print("\n" + color("1", "Exactly what runs"))
+    for f in targets:
+        print("  %s\n    close:   %s\n    restore: %s" % (
+            f.name, actions.stop_command(f.item, domain),
+            actions.restore_command(f.item, domain)))
+
+
+def todo(findings, env):
+    """[(what to do, detail)] for everything that stops this Mac from being ready."""
+    out = []
+    left = [f.name for f in group(findings, "stop") if not f.item.get("owner")]
+    if left:
+        out.append(("Close what is still open", "%s (or run 'oa prepare')" % ", ".join(left)))
+    for f in group(findings, "manual") + group(findings, "exception"):
+        kind, place = f.info.get("kind"), f.info.get("place", "").replace(" in ", "")
+        if kind == "ai":
+            out.append(("Exit %s" % f.name, "%s; oa can't reopen its session"
+                        % (place or "AI tool")))
+        elif kind == "agent":
+            out.append(("Exit %s" % f.name, "%s; it is running this command" % (place or "AI tool")))
+        elif kind not in ("editor", "terminal"):
+            out.append(("Check %s" % f.name, f.brief))
+    for name, places, state in editor_groups(findings):
+        out.append(("Save and close %s" % name, "; ".join(x for x in (places, state) if x)))
+    out += [("Fix setup", w) for w in policy.environment_warnings(env)]
+    return out
+
+
+def print_todo(findings, env):
+    """The single list of what remains. Returns the number of blocking entries."""
+    steps = todo(findings, env)
+    if steps:
+        print("\n" + color("33;1", "Left for you"))
+        width = max(len(a) for a, _ in steps)
+        for n, (what, detail) in enumerate(steps, 1):
+            print("  %2d. %s  %s" % (n, color("1", what.ljust(width)), detail))
+    browsers = [f.name for f in group(findings, "browser")]
+    terminals = [f.name for f in findings if f.info.get("kind") == "terminal"]
+    print("\n" + color("1", "Right before you start"))
+    print("  - Reread the invitation's rules; they override this tool")
+    print("  - %s: close unrelated tabs, turn off AI extensions"
+          % (", ".join(browsers) or "Browser"))
+    print("  - Turn on a Focus mode to silence notifications")
+    print("  - Quit %s last" % (", ".join(terminals) or "the terminal"))
+    if steps:
+        print("\n%s  Recheck with 'oa verify'."
+              % color("33;1", "Not ready yet: %s left." % plural(len(steps), "thing")))
+    else:
+        print("\n" + color("32;1", "\u2714 No remaining issues detected."))
+    return len(steps)
 
 
 def cmd_prepare(system, store, args):
@@ -194,63 +305,53 @@ def cmd_prepare(system, store, args):
         print("Continuing the session from %s; its original state is kept."
               % time.strftime("%d %b %H:%M", time.localtime(session["created"])))
     if not targets:
-        print("Nothing to stop.")
-    else:
-        section("Will be stopped", targets, "1")
-        print("\n" + color("1", "How, and how it comes back"))
-        for f in targets:
-            print("  %s\n    stop:    %s\n    restore: %s" % (
-                f.name, actions.stop_command(f.item, system.domain),
-                actions.restore_command(f.item, system.domain)))
-    section("Not touched, needs you", group(findings, "manual"), "33;1")
-    section("Kept running until you close it", group(findings, "exception"), "33;1")
-    section("Browsers", group(findings, "browser"), "1")
+        print("\n" + color("32;1", "\u2714 Nothing to close."))
+        if not args.dry_run:
+            return 1 if print_todo(findings, env) else 0
+    count = print_plan(targets) if targets else 0
+    if targets and args.details:
+        print_details(targets, system.domain)
+    others = [f for f in findings if f not in group(findings, "stop")]
+    after = len(todo(others, env))
+    if after:
+        print("\n" + color("2", "Then %s left for you, listed %s." % (
+            plural(after, "thing"), "by 'oa verify'" if args.dry_run else "afterwards")))
     if args.dry_run:
-        print("\nDry run: nothing was changed or recorded.")
+        print("\nDry run: nothing was changed.%s"
+              % ("" if args.details or not targets else " Add --details for the exact commands."))
         return 0
 
-    if targets:
-        if not args.yes:
-            if not sys.stdin.isatty():
-                raise OAError("confirmation needs a terminal; use --yes to skip it")
-            if input("\nStop these %d items? [y/N] " % len(targets)).strip().lower() not in ("y", "yes"):
-                print("Cancelled. Nothing was changed.")
-                return 1
-        print()
-        session = session or new_session(system.boot_time())
-        actions.prepare(system, store, session, [f.item for f in targets],
-                        config["quit_timeout"], report_step)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise OAError("confirmation needs a terminal; use --yes to skip it")
+        while True:
+            answer = input("\nClose %s? [y]es / [N]o / [d]etails: "
+                           % ("it" if count == 1 else "these %d" % count)).strip().lower()
+            if answer not in ("d", "details"):
+                break
+            print_details(targets, system.domain)
+        if answer not in ("y", "yes"):
+            print("Cancelled. Nothing was changed.")
+            return 1
     print()
-    return cmd_verify(system, store, args)
+    session = session or new_session(system.boot_time())
+    progress = Progress("stopped")
+    try:
+        actions.prepare(system, store, session, [f.item for f in targets],
+                        config["quit_timeout"], progress.step, progress.waiting)
+    finally:
+        progress.clear()
+    print("\n%s  Undo any time with 'oa restore'."
+          % color("32;1" if progress.count == count else "33;1",
+                  "Closed %d of %d." % (progress.count, count)))
+    findings, env = scan(system, config)
+    return 1 if print_todo(findings, env) else 0
 
 
 def cmd_verify(system, store, args):
     findings, env = scan(system, load_config(args))
-    left, manual = group(findings, "stop"), group(findings, "manual")
-    exceptions = group(findings, "exception")
-    browsers = group(findings, "browser")
-    section("Still running", left, "31;1")
-    section("Needs you", manual, "33;1")
-    section("Kept running until you close it", exceptions, "33;1")
-    section("Browsers", browsers, "1")
     print_environment(env)
-    warnings = policy.environment_warnings(env)
-    for w in warnings:
-        print("  " + color("33", "warning: " + w))
-    print("\n" + color("1", "Before you start"))
-    for line in CHECKLIST:
-        print("  - " + line)
-    agents = [f for f in exceptions if "AI agent" in f.why]
-    if agents:
-        print("  - Exit %s, then run 'oa verify' again from a plain shell."
-              % ", ".join(f.name for f in agents))
-    print("  - Quit the terminal last. Afterwards, open it again and run 'oa restore'.")
-    problems = len(left) + len(manual) + len(agents) + len(warnings)
-    if problems:
-        print("\n" + color("33;1", "Not ready: %d item(s) above need attention." % problems))
-        return 1
-    print("\n" + color("32;1", "No remaining issues detected."))
-    return 0
+    return 1 if print_todo(findings, env) else 0
 
 
 def cmd_restore(system, store, args):
@@ -266,12 +367,13 @@ def cmd_restore(system, store, args):
             print("  %-24s %s" % (i["name"], actions.restore_command(i, system.domain)))
         print("Dry run: nothing was changed.")
         return 0
-    if actions.restore(system, store, session, items, report_step):
+    progress = Progress("restored")
+    if actions.restore(system, store, session, items, progress.step):
         session["phase"] = "restored"
         dest = store.archive(session)
-        print("\nEverything stopped by 'oa prepare' is back. Record: %s" % dest)
+        print("\n%s  %s" % (color("32;1", "Everything is back."), color("2", "Record: " + dest)))
         return 0
-    print("\n" + color("31;1", "Restoration is incomplete.") + " Run 'oa restore' again, or:")
+    print("\n" + color("31;1", "Not everything came back.") + " Run 'oa restore' again, or:")
     for i in unrestored(session):
         print("  %-24s %s" % (i["name"], actions.restore_command(i, system.domain)))
     return 1
@@ -319,6 +421,8 @@ def build_parser():
                        help="also list what is left alone and hardware details")
     prep = add("prepare", cmd_prepare, "show a plan, ask, record state, then stop things")
     prep.add_argument("--dry-run", action="store_true", help="show the plan and exit")
+    prep.add_argument("--details", action="store_true",
+                      help="also show the exact close and restore commands")
     prep.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     prep.add_argument("--only", action="append", metavar="NAME",
                       help="stop only matching items (repeatable)")

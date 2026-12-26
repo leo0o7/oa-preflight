@@ -6,8 +6,8 @@ It does not interact with proctoring software in any way.
 
     oa                            what's running that could matter, ranked (same as oa audit)
     oa audit --all                also what is left alone, and hardware details
-    oa prepare --dry-run          show exactly what would be stopped, and how it comes back
-    oa prepare --browser Zen      show the plan, ask, record state, stop things, then verify
+    oa prepare --dry-run          show what would be closed (--details: exact commands)
+    oa prepare --browser Zen      show the plan, ask, close things, list what is left for you
     oa verify                     what still needs attention (exit code 1 if anything does)
     oa status                     is a session active or incomplete?
     oa restore                    bring back everything `prepare` stopped

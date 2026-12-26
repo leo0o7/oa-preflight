@@ -218,7 +218,7 @@ class Policy(Base):
         self.s.proc(71, 70, "nvim", "nvim --embed")
         self.s.unsaved = {71: 2}
         self.oa("audit")
-        self.assertIn("2 unsaved buffer(s)", self.out.getvalue())
+        self.assertIn("2 unsaved buffers", self.out.getvalue())
         self.assertEqual(self.groups()["manual"], ["nvim"])
 
     def test_overview_ranks_and_folds_helpers(self):
@@ -233,6 +233,42 @@ class Policy(Base):
         self.assertNotIn("window borders", out)
         self.assertNotIn("\033", out)
         self.assertEqual(self.s.log, [])
+
+    def test_prepare_mentions_each_item_once_before_asking(self):
+        self.oa("prepare", "--dry-run")
+        out = self.out.getvalue()
+        self.assertEqual(out.count("Maccy"), 1)
+        self.assertIn("Will close 3 items", out)
+        self.assertNotIn("launchctl", out)
+        self.oa("prepare", "--dry-run", "--details")
+        self.assertIn("launchctl bootstrap gui/501 /plists/com.new.yabai.plist",
+                      self.out.getvalue())
+
+    def test_prompt_details_then_no(self):
+        with mock.patch("sys.stdin") as stdin, \
+                mock.patch("builtins.input", side_effect=["d", ""]) as ask:
+            stdin.isatty.return_value = True
+            self.assertEqual(self.oa("prepare"), 1)
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn("launchctl bootout", self.out.getvalue())
+        self.assertEqual(self.s.log, [])
+
+    def test_result_reports_refusal_and_lists_it_once_as_todo(self):
+        self.s.refuse.add("/Applications/Notesy.app")
+        self.oa("prepare", "--yes")
+        out = self.out.getvalue()
+        self.assertIn("Closed 2 of 3.", out)
+        self.assertEqual(out.split("Left for you")[1].count("Notesy"), 1)
+
+    def test_editors_are_grouped(self):
+        for pid, tty in ((70, "ttys001"), (71, "??")):
+            self.s.proc(pid, 8, "nvim", tty=tty)
+        self.s.panes = {"ttys001": "notes:1.1"}
+        self.s.unsaved = {70: 1}
+        self.oa("verify")
+        self.assertIn("nvim x2", self.out.getvalue())
+        self.assertIn("tmux notes:1.1; 1 detached from any terminal; 1 unsaved buffer, "
+                      "1 can't be checked", self.out.getvalue())
 
     def test_overview_when_clean(self):
         self.s.applist, self.s.loaded = [], {}

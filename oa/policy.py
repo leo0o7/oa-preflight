@@ -60,10 +60,11 @@ class Finding:
     """group: stop | manual | exception | browser | note
     level: serious | close | check | fine, how much it matters for an assessment"""
 
-    def __init__(self, group, name, why, level=None, brief=None, **item):
+    def __init__(self, group, name, why, level=None, brief=None, info=None, **item):
         self.group, self.name, self.why = group, name, why
         self.level = level or {"stop": "close", "note": "fine"}.get(group, "check")
         self.brief = brief or why
+        self.info = info or {}  # kind: agent | ai | remote | editor | terminal, place, unsaved
         self.item = dict(item, name=name) if group == "stop" else None
 
 
@@ -140,11 +141,13 @@ def analyse(system, snap, config):
             if a["pid"] in hosts:
                 found.append(Finding("exception", name, "terminal hosting this command; "
                                      "quit it yourself last",
-                                     brief="this terminal; quit it last"))
+                                     brief="this terminal; quit it last",
+                                     info={"kind": "terminal"}))
             else:
                 found.append(Finding("manual", name, "terminal; may hold running work, "
                                      "check and quit it yourself",
-                                     brief="another terminal; may hold running work"))
+                                     brief="another terminal; may hold running work",
+                                     info={"kind": "other terminal"}))
             continue
         if matches(keep, name, bundle):
             found.append(Finding("note", name, "kept by your configuration"))
@@ -238,15 +241,17 @@ def analyse(system, snap, config):
                 found.append(Finding("exception", name, "AI agent running this command "
                                      "(pid %d%s); exit it before the assessment" % (pid, where(p)),
                                      level="serious", brief="AI agent running this check%s"
-                                     % where(p)))
+                                     % where(p), info={"kind": "agent", "place": where(p)}))
             elif kind == "ai":
                 found.append(Finding("manual", name, "AI tool (pid %d%s); exit it yourself, its "
                                      "session cannot be restored" % (pid, where(p)),
-                                     level="serious", brief="AI tool%s" % where(p)))
+                                     level="serious", brief="AI tool%s" % where(p),
+                                     info={"kind": "ai", "place": where(p)}))
             elif kind == "remote":
                 found.append(Finding("manual", name, "remote access / tunnel (pid %d); stop it "
                                      "from its own app or settings" % pid,
-                                     level="serious", brief="remote access or tunnel"))
+                                     level="serious", brief="remote access or tunnel",
+                                     info={"kind": "remote"}))
             else:
                 editors.append((p, tree(pid)))
     unsaved = system.nvim_unsaved({x for _, t in editors for x in t}) if editors else {}
@@ -257,7 +262,9 @@ def analyse(system, snap, config):
         place = where(p) or (" detached from any terminal" if p.tty == "??" else "")
         found.append(Finding("manual", program(p), "editor (pid %d%s), %s; save and close it "
                              "yourself" % (p.pid, place, state),
-                             brief="editor%s, %s" % (place, state)))
+                             brief="editor%s, %s" % (place, state),
+                             info={"kind": "editor", "place": place,
+                                   "unsaved": sum(counts) if counts else None}))
     if sessions:
         found.append(Finding("note", "tmux", "%d session(s), never touched; they survive "
                              "closing the terminal" % sessions))
