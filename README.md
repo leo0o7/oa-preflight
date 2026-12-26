@@ -53,3 +53,7 @@ sessions move to `history/`.
 undoes, `oa/state.py` persists, `oa/cli.py` holds the commands, `oa/ui.py` the shared look.
 
     /usr/bin/python3 -B -m unittest tests.test_oa
+
+## License
+
+MIT, see [LICENSE](LICENSE).
