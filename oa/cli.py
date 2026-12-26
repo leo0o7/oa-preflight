@@ -59,6 +59,7 @@ LEVELS = [
     ("close", "warn", "should be closed", "unrelated to the assessment"),
     ("check", "info", "check yourself", "fine or not depending on the rules"),
 ]
+GUEST_BROWSERS = ("google chrome", "chromium", "microsoft edge")
 LEVEL_COLORS = {level: ui.STYLES[style][1] for level, style, _, _ in LEVELS}
 
 
@@ -142,17 +143,24 @@ def todo(findings, env):
     return out
 
 
-def print_todo(findings, env):
+def browser_step(findings, chosen):
+    """The checklist row for the assessment browser, which may not be open yet."""
+    names = [f.name for f in group(findings, "browser")] or ([chosen] if chosen else [])
+    if len(names) == 1 and names[0].lower() in GUEST_BROWSERS:
+        return names[0], "use a Guest window: no extensions, no other tabs"
+    return ", ".join(names) or "Browser", "close unrelated tabs, turn off AI extensions"
+
+
+def print_todo(findings, env, browser=""):
     """The single list of what remains. Returns the number of blocking entries."""
     steps = todo(findings, env)
     ui.block("warn", "left for you", "in this order", [
         ("%d  %s" % (n, what), detail, "", LEVEL_COLORS[level])
         for n, (level, what, detail) in enumerate(steps, 1)])
-    browsers = [f.name for f in group(findings, "browser")]
     terminals = [f.name for f in findings if f.info.get("kind") == "terminal"]
     ui.block("info", "right before you start", "", [
         ("Rules", "reread the invitation; it overrides this tool"),
-        (", ".join(browsers) or "Browser", "close unrelated tabs, turn off AI extensions"),
+        browser_step(findings, browser),
         ("Focus mode", "turn it on to silence notifications"),
         (", ".join(terminals) or "Terminal", "quit it last"),
     ])
@@ -271,7 +279,7 @@ def cmd_prepare(system, store, args):
             "" if args.details or not targets else " Add --details for the exact commands."))
         return 0
     if not targets:
-        return 1 if print_todo(findings, env) else 0
+        return 1 if print_todo(findings, env, config["browser"]) else 0
 
     if not args.yes:
         if not sys.stdin.isatty():
@@ -298,17 +306,18 @@ def cmd_prepare(system, store, args):
     ui.headline("good" if progress.count == len(plan) else "warn",
                 "closed %d of %d" % (progress.count, len(plan)), "undo any time with 'oa restore'")
     findings, env = scan(system, config)
-    return 1 if print_todo(findings, env) else 0
+    return 1 if print_todo(findings, env, config["browser"]) else 0
 
 
 def cmd_verify(system, store, args):
-    findings, env = scan(system, load_config(args))
+    config = load_config(args)
+    findings, env = scan(system, config)
     steps = len(todo(findings, env))
     ui.title("Is this Mac ready for an assessment?",
              [("bad", "not yet: %s left" % ui.plural(steps, "thing")) if steps
               else ("good", "nothing left to do")])
     print_setup(env)
-    return 1 if print_todo(findings, env) else 0
+    return 1 if print_todo(findings, env, config["browser"]) else 0
 
 
 def restore_rows(items, domain):

@@ -213,6 +213,13 @@ class Policy(Base):
         self.oa("prepare", "--yes", "--browser", "Zen")
         self.assertEqual(self.running(), ["/Applications/Zen.app"])
 
+    def test_configured_browser_is_in_checklist_before_it_is_open(self):
+        self.config(browser="Google Chrome")
+        self.s.app("Zen", "app.zen-browser.zen", 0)
+        self.oa("prepare", "--yes")
+        self.assertEqual(self.running(), [])
+        self.assertIn("Google Chrome  use a Guest window", self.out.getvalue())
+
     def test_editor_reports_unsaved(self):
         self.s.proc(70, 8, "nvim")
         self.s.proc(71, 70, "nvim", "nvim --embed")

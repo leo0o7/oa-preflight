@@ -12,7 +12,7 @@ It does not interact with proctoring software in any way.
     oa status                     is a session active or incomplete?
     oa restore                    bring back everything `prepare` stopped
 
-Install: `ln -s "$PWD/bin/oa" ~/.local/bin/oa`. Uses only `/usr/bin/python3`.
+Run it as `bin/oa`, or put a launcher that execs it on your PATH. Uses only `/usr/bin/python3`.
 
 ## What it does
 
