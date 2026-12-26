@@ -1,3 +1,8 @@
+<pre align="center">
+✖ ─ ▲ ─ ● ─ ✔
+oa
+</pre>
+
 # oa
 
 Prepares this Mac for an online assessment and restores it afterwards. It closes

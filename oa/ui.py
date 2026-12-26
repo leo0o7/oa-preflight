@@ -42,6 +42,14 @@ def plural(n, word):
     return "%d %s%s" % (n, word, "" if n == 1 else "s")
 
 
+def logo():
+    """The tool in one line: from trouble to ready, in the marks used everywhere."""
+    marks = [color(code, mark) for mark, code in
+             (STYLES[s] for s in ("bad", "warn", "info", "good"))]
+    print("\n    " + dim(" \u2500 ").join(marks))
+    print("          " + bold("oa"))
+
+
 def title(text, counts=()):
     """Bold title and, below it, a summary such as '✖ 2 serious   ▲ 9 to close'."""
     print("\n" + bold(text))

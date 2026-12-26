@@ -395,7 +395,8 @@ COMMANDS = [
 
 
 def print_help():
-    ui.title("oa: prepare this Mac for an online assessment, then restore it")
+    ui.logo()
+    ui.title("Prepare this Mac for an online assessment, then restore it")
     ui.block("info", "commands", "", [(n, t, "", "36;1") for n, t in COMMANDS])
     ui.block("info", "useful options", "", [
         ("--dry-run", "prepare, restore: show what would happen"),

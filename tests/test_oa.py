@@ -291,6 +291,7 @@ class Policy(Base):
     def test_help_and_every_status_phase_print(self):
         self.assertEqual(self.oa("--help"), 0)
         self.assertIn("oa restore", self.out.getvalue())
+        self.assertIn("\u2716 \u2500 \u25b2 \u2500 \u25cf \u2500 \u2714", self.out.getvalue())
         self.oa("prepare", "--yes")
         session = self.state()
         for phase in ("preparing", "prepared", "restoring"):
