@@ -1,7 +1,5 @@
 <p align="center"><img src="assets/logo.svg" alt="oa" width="220"></p>
 
-# oa
-
 Prepares this Mac for an online assessment and restores it afterwards. It closes
 unrelated apps and desktop automation so that assessment rules are easier to follow.
 It does not interact with proctoring software in any way.
