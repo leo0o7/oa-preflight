@@ -1,7 +1,4 @@
-<pre align="center">
-✖ ─ ▲ ─ ● ─ ✔
-oa
-</pre>
+<p align="center"><img src="assets/logo.svg" alt="oa" width="220"></p>
 
 # oa
 

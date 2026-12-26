@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="64" viewBox="0 0 220 64" role="img" aria-label="oa: from trouble to ready">
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M50 18h16M102 18h16M154 18h16" stroke="#8b949e" stroke-width="2"/>
+    <path d="M26 12l12 12M38 12l-12 12" stroke="#e5534b" stroke-width="4"/>
+    <path d="M84 11l7 13H77z" fill="#d4a017" stroke="#d4a017" stroke-width="2"/>
+    <circle cx="136" cy="18" r="7" fill="#2aa3b5"/>
+    <path d="M181 19l5 5 9-12" stroke="#3fb950" stroke-width="4"/>
+  </g>
+  <text x="110" y="54" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700">oa</text>
+</svg>
